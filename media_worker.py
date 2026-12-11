@@ -37,6 +37,7 @@ NATIVE_PROTOCOLS = {"https", "m3u8_native", "http_dash_segments"}
 VIDEO_EXTENSIONS = {"mp4", "m4v", "ts", "webm"}
 AUDIO_EXTENSIONS = {"m4a", "mp4", "aac", "webm", "weba", "mp3", "opus", "ogg"}
 PROBE_BYTES = 1024 * 1024
+PUBLIC_HOSTNAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 
 def validate_media_url(url):
@@ -60,9 +61,11 @@ def validate_media_url(url):
         raise RequestError("YouTube upstream redirected to Google sign-in")
     if host == "consent.google.com":
         raise RequestError("YouTube upstream redirected to Google consent")
-    google_domains = ("google.com", "gstatic.com", "googleapis.com", "googleusercontent.com", "youtube-nocookie.com")
-    if any(host == root or host.endswith(f".{root}") for root in google_domains):
-        # Include only known provider hostnames, never the redirect path or query.
+    if (
+        len(host) <= 253 and PUBLIC_HOSTNAME.fullmatch(host)
+        and not host.endswith((".internal", ".local", ".localdomain", ".localhost", ".lan"))
+    ):
+        # Report only the DNS hostname, never the redirect path, query or credentials.
         raise RequestError(f"Media URL outside the allowed HTTPS hosts [{host}]")
     raise RequestError("Media URL outside the allowed HTTPS hosts")
 

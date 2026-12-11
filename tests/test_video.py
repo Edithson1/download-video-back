@@ -63,6 +63,16 @@ class LinkTests(unittest.TestCase):
                 self.assertEqual(mapped.code, code)
                 self.assertNotIn("opaque", str(mapped))
 
+    def test_reports_only_the_public_hostname_of_unexpected_redirects(self):
+        with self.assertRaises(RequestError) as failure:
+            validate_media_url("https://redirect.example.org/path?token=opaque")
+        message = str(upstream_video_error("youtube", failure.exception))
+        self.assertIn("(redirect.example.org)", message)
+        self.assertNotIn("opaque", message)
+        with self.assertRaises(RequestError) as local:
+            validate_media_url("https://127.0.0.1/path?token=opaque")
+        self.assertNotIn("127.0.0.1", str(upstream_video_error("youtube", local.exception)))
+
 
 class MediaTests(unittest.TestCase):
     def test_distinguishes_youtube_server_verification_from_video_privacy(self):

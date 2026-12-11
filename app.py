@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -100,7 +101,11 @@ def claim_slot(limiter, borrower=None):
 
 @app.get("/health")
 async def health():
-    return JSONResponse({"status": "ok"}, headers=DOWNLOAD_HEADERS)
+    headers = dict(DOWNLOAD_HEADERS)
+    revision = os.environ.get("RENDER_GIT_COMMIT", "")
+    if re.fullmatch(r"[0-9a-f]{40}", revision):
+        headers["X-Recorte-Revision"] = revision[:12]
+    return JSONResponse({"status": "ok"}, headers=headers)
 
 
 @app.post("/api/inspect")
