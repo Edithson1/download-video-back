@@ -49,9 +49,22 @@ def validate_media_url(url):
             and any(host == root or host.endswith(f".{root}") for root in MEDIA_HOSTS)
         )
     except (TypeError, ValueError):
-        allowed = False
-    if not allowed:
-        raise RequestError("Media URL outside the allowed HTTPS hosts")
+        raise RequestError("Media URL outside the allowed HTTPS hosts") from None
+    if allowed:
+        return
+    if host == "sorry.google.com" or (
+        host in {"google.com", "www.google.com"} and (parts.path == "/sorry" or parts.path.startswith("/sorry/"))
+    ):
+        raise RequestError("YouTube upstream redirected to Google traffic verification")
+    if host == "accounts.google.com":
+        raise RequestError("YouTube upstream redirected to Google sign-in")
+    if host == "consent.google.com":
+        raise RequestError("YouTube upstream redirected to Google consent")
+    google_domains = ("google.com", "gstatic.com", "googleapis.com", "googleusercontent.com", "youtube-nocookie.com")
+    if any(host == root or host.endswith(f".{root}") for root in google_domains):
+        # Include only known provider hostnames, never the redirect path or query.
+        raise RequestError(f"Media URL outside the allowed HTTPS hosts [{host}]")
+    raise RequestError("Media URL outside the allowed HTTPS hosts")
 
 
 class SafeRedirect(RedirectHandler):
@@ -347,7 +360,9 @@ def upstream_video_error(platform, error):
         return VideoError("unavailable", "La plataforma no entregó un video público accesible desde este servidor.", 422)
 
     message = str(error).casefold().replace("’", "'")
-    if any(text in message for text in ("confirm you're not a bot", "confirm you are not a bot", "unusual traffic")):
+    if any(text in message for text in (
+        "google traffic verification", "confirm you're not a bot", "confirm you are not a bot", "unusual traffic",
+    )):
         return VideoError(
             "youtube_verification_required",
             "YouTube pide verificar la conexión del servidor. Esto puede ocurrir con videos públicos.",
@@ -357,9 +372,15 @@ def upstream_video_error(platform, error):
         return VideoError("youtube_age_restricted", "YouTube requiere verificar la edad para acceder a este video.", 422)
     if "private video" in message or "this video is private" in message:
         return VideoError("youtube_private", "YouTube indicó que este video es privado.", 422)
-    if "media url outside the allowed https hosts" in message:
+    if "google sign-in" in message:
+        return VideoError("youtube_sign_in_required", "YouTube pide iniciar sesión desde el servidor para acceder a esta solicitud.", 422)
+    if "google consent" in message:
+        return VideoError("youtube_consent_required", "YouTube pide una confirmación de privacidad en la conexión del servidor.", 422)
+    blocked_host = re.search(r"media url outside the allowed https hosts(?: \[([a-z0-9.-]+)\])?", message)
+    if blocked_host:
+        target = f" ({blocked_host[1]})" if blocked_host[1] else ""
         return VideoError(
-            "youtube_redirect_blocked", "YouTube redirigió la consulta fuera de los dominios permitidos por Recorte.", 422,
+            "youtube_redirect_blocked", f"YouTube redirigió la consulta fuera de los dominios permitidos por Recorte{target}.", 422,
         )
     status = re.search(r"\bhttp (?:error|status)\s*:?\s*(401|403|429)\b", message)
     if status:

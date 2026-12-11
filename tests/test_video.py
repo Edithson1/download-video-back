@@ -48,6 +48,21 @@ class LinkTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(RequestError):
                 SafeRedirect().redirect_request(None, None, 302, "", {}, url)
 
+    def test_reports_google_interstitials_without_following_the_redirect(self):
+        examples = (
+            ("https://www.google.com/sorry/index?continue=opaque", "youtube_verification_required"),
+            ("https://accounts.google.com/ServiceLogin?continue=opaque", "youtube_sign_in_required"),
+            ("https://consent.google.com/m?continue=opaque", "youtube_consent_required"),
+            ("https://www.google.com.example.org/sorry/index", "youtube_redirect_blocked"),
+        )
+        for url, code in examples:
+            with self.subTest(url=url):
+                with self.assertRaises(RequestError) as failure:
+                    SafeRedirect().redirect_request(None, None, 302, "", {}, url)
+                mapped = upstream_video_error("youtube", failure.exception)
+                self.assertEqual(mapped.code, code)
+                self.assertNotIn("opaque", str(mapped))
+
 
 class MediaTests(unittest.TestCase):
     def test_distinguishes_youtube_server_verification_from_video_privacy(self):
