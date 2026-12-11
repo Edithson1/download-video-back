@@ -8,7 +8,8 @@ import imageio_ffmpeg
 from yt_dlp.networking.exceptions import RequestError
 
 from media_worker import (
-    SafeRedirect, available_qualities, available_sources, mp4_movie_duration, select_sources, validate_media_url,
+    SafeRedirect, available_qualities, available_sources, mp4_movie_duration,
+    select_sources, upstream_video_error, validate_media_url,
 )
 from video_service import (
     MAX_SOURCE_BYTES, VideoError, download_disposition, media_times, parse_share_link,
@@ -20,6 +21,7 @@ class LinkTests(unittest.TestCase):
     def test_recognizes_public_share_links(self):
         examples = {
             "https://youtu.be/aqz-KE-bpKQ?si=tracking": ("youtube", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
+            "https://www.youtube.com/shorts/QAVideo0001": ("youtube", "https://www.youtube.com/watch?v=QAVideo0001"),
             "https://vm.tiktok.com/ZTR45GpSF/": ("tiktok", "https://vm.tiktok.com/ZTR45GpSF/"),
             "https://www.instagram.com/reel/Chunk8-jurw/?igsh=tracking": ("instagram", "https://www.instagram.com/reel/Chunk8-jurw/"),
             "https://x.com/test/status/123456/video/2?s=20": ("x", "https://x.com/i/web/status/123456/video/2"),
@@ -48,6 +50,20 @@ class LinkTests(unittest.TestCase):
 
 
 class MediaTests(unittest.TestCase):
+    def test_distinguishes_youtube_server_verification_from_video_privacy(self):
+        cases = (
+            ("Sign in to confirm you’re not a bot.", "youtube_verification_required"),
+            ("Private video. Sign in if you have been granted access to this video.", "youtube_private"),
+            ("Sign in to confirm your age", "youtube_age_restricted"),
+            ("Unable to download API page: HTTP Error 403: Forbidden", "youtube_http_rejection"),
+            ("Video unavailable", "youtube_unavailable"),
+        )
+        for message, code in cases:
+            with self.subTest(code=code):
+                error = upstream_video_error("youtube", RequestError(message))
+                self.assertEqual((error.code, error.status), (code, 422))
+        self.assertEqual(upstream_video_error("tiktok", RequestError("HTTP Error 403")).code, "unavailable")
+
     def test_selects_unmarked_tiktok_video_when_available(self):
         formats = [
             {"format_id": "download", "format_note": "watermarked", "width": 720, "height": 1280,

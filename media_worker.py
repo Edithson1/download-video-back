@@ -268,8 +268,7 @@ def get_public_info(downloader, link):
     return info
 
 
-def extract(args):
-    link = parse_share_link(args["url"])
+def extract(args, link):
     directory = Path(args["directory"])
     prior_bytes = 0
 
@@ -343,15 +342,48 @@ def extract(args):
         }
 
 
+def upstream_video_error(platform, error):
+    if platform != "youtube":
+        return VideoError("unavailable", "La plataforma no entregó un video público accesible desde este servidor.", 422)
+
+    message = str(error).casefold().replace("’", "'")
+    if any(text in message for text in ("confirm you're not a bot", "confirm you are not a bot", "unusual traffic")):
+        return VideoError(
+            "youtube_verification_required",
+            "YouTube pide verificar la conexión del servidor. Esto puede ocurrir con videos públicos.",
+            422,
+        )
+    if "confirm your age" in message or "age restricted" in message:
+        return VideoError("youtube_age_restricted", "YouTube requiere verificar la edad para acceder a este video.", 422)
+    if "private video" in message or "this video is private" in message:
+        return VideoError("youtube_private", "YouTube indicó que este video es privado.", 422)
+    if "media url outside the allowed https hosts" in message:
+        return VideoError(
+            "youtube_redirect_blocked", "YouTube redirigió la consulta fuera de los dominios permitidos por Recorte.", 422,
+        )
+    status = re.search(r"\bhttp (?:error|status)\s*:?\s*(401|403|429)\b", message)
+    if status:
+        return VideoError(
+            "youtube_http_rejection",
+            f"YouTube rechazó la solicitud del servidor (HTTP {status[1]}). El video puede seguir disponible en YouTube.",
+            422,
+        )
+    return VideoError(
+        "youtube_unavailable",
+        "YouTube no entregó el video a este servidor. El enlace puede seguir disponible en YouTube.",
+        422,
+    )
+
+
 def main():
     try:
-        result = extract(json.load(sys.stdin))
+        args = json.load(sys.stdin)
+        link = parse_share_link(args["url"])
+        result = extract(args, link)
         response = {"ok": True, "data": result}
-    except (DownloadError, RequestError):
-        response = {
-            "ok": False, "error": "unavailable", "status": 422,
-            "message": "La plataforma no entregó un video público accesible desde este servidor.",
-        }
+    except (DownloadError, RequestError) as failure:
+        error = upstream_video_error(link.platform, failure)
+        response = {"ok": False, "error": error.code, "status": error.status, "message": str(error)}
     except VideoError as error:
         response = {"ok": False, "error": error.code, "status": error.status, "message": str(error)}
     print(json.dumps(response, ensure_ascii=True))
