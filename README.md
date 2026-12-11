@@ -5,7 +5,7 @@ API FastAPI para analizar videos públicos y convertirlos a MP4 o MP3. El fronte
 ## Despliegue en Render
 
 1. En Render elige **New → Blueprint** y selecciona `Edithson1/download-video-back`. Render lee `render.yaml` y prepara un **Web Service** Python en el plan Free.
-2. En `FRONTEND_ORIGINS` escribe el origen exacto del frontend de Vercel, por ejemplo `https://download-video.vercel.app`. Para permitir varios dominios, sepáralos con comas.
+2. En `FRONTEND_ORIGINS` escribe el origen del sitio que abre el botón **Visit** en tu proyecto de Vercel. Para permitir varios dominios, sepáralos con comas.
 3. Cuando Render muestre el servicio como activo, copia su URL HTTPS. En Vercel, define `RENDER_API_URL` con esa URL y vuelve a desplegar el frontend.
 
 Si creas el Web Service manualmente, usa el entorno **Python 3** con estos valores.
