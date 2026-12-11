@@ -13,8 +13,8 @@ from yt_dlp.networking.exceptions import RequestError
 from yt_dlp.utils import DownloadError
 
 from video_service import (
-    AUDIO_QUALITIES, MAX_SOURCE_BYTES, MAX_VIDEO_EDGE, MAX_VIDEO_QUALITY,
-    PLATFORM_NAMES, VIDEO_QUALITIES, VideoError, media_times, parse_share_link,
+    AUDIO_QUALITIES, MAX_SOURCE_BYTES, MAX_VIDEO_EDGE, MAX_VIDEO_QUALITY, MP4_PROBE_BYTES,
+    PLATFORM_NAMES, VIDEO_QUALITIES, VideoError, media_times, mp4_movie_duration, parse_share_link,
 )
 
 
@@ -36,7 +36,6 @@ EXTRACTORS = {
 NATIVE_PROTOCOLS = {"https", "m3u8_native", "http_dash_segments"}
 VIDEO_EXTENSIONS = {"mp4", "m4v", "ts", "webm"}
 AUDIO_EXTENSIONS = {"m4a", "mp4", "aac", "webm", "weba", "mp3", "opus", "ogg"}
-PROBE_BYTES = 1024 * 1024
 PUBLIC_HOSTNAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 
@@ -99,37 +98,6 @@ def node_executable():
     return str(root / ("node.exe" if os.name == "nt" else "bin/node"))
 
 
-def mp4_movie_duration(data):
-    # A ranged response can start inside mdat. Find the moov box in either
-    # range and validate the bounds of its movie header before reading it.
-    cursor = 4
-    while (tag := data.find(b"moov", cursor)) >= 0:
-        cursor = tag + 4
-        length = int.from_bytes(data[tag - 4:tag], "big")
-        if length == 1 and cursor + 8 <= len(data):
-            length = int.from_bytes(data[cursor:cursor + 8], "big")
-            cursor += 8
-        limit = min(len(data), tag - 4 + length)
-        child = cursor
-        while child + 8 <= limit:
-            size = int.from_bytes(data[child:child + 4], "big")
-            if size < 8:
-                break
-            body = child + 8
-            if data[child + 4:body] == b"mvhd" and body + 32 <= limit and size >= 40:
-                version = data[body]
-                if version not in (0, 1):
-                    break
-                rate_at = body + (12 if version == 0 else 20)
-                scale = int.from_bytes(data[rate_at:rate_at + 4], "big")
-                ticks_at = rate_at + 4
-                ticks = int.from_bytes(data[ticks_at:ticks_at + (4 if version == 0 else 8)], "big")
-                if scale and 0 < ticks / scale <= 1_000_000:
-                    return round(ticks / scale, 3)
-            child += size
-    return None
-
-
 def probe_duration(downloader, info):
     formats = [
         fmt for fmt in info.get("formats") or [info]
@@ -144,9 +112,9 @@ def probe_duration(downloader, info):
             "Accept-Encoding": "identity",
         }
         try:
-            for interval in (f"bytes=0-{PROBE_BYTES - 1}", f"bytes=-{PROBE_BYTES}"):
+            for interval in (f"bytes=0-{MP4_PROBE_BYTES - 1}", f"bytes=-{MP4_PROBE_BYTES}"):
                 with downloader.urlopen(Request(fmt["url"], headers={**headers, "Range": interval})) as response:
-                    duration = mp4_movie_duration(response.read(PROBE_BYTES))
+                    duration = mp4_movie_duration(response.read(MP4_PROBE_BYTES))
                     if duration:
                         return duration
         except RequestError:

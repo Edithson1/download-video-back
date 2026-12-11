@@ -39,7 +39,10 @@ Por defecto, la API admite un frontend local servido en `http://127.0.0.1:4173` 
 | `POST /api/inspect` | `{"url":"https://youtu.be/…"}` | Título, plataforma, duración en segundos y calidades por formato. |
 | `POST /api/download` | `{"url":"https://youtu.be/…","format":"mp4","quality":720}` | MP4 completo, con el título en el nombre de archivo. |
 | `POST /api/download` | `{"url":"https://youtu.be/…","format":"mp3","quality":96,"start":15.5,"end":30}` | MP3 a 96 kbps del intervalo en segundos. |
+| `POST /api/convert-file?format=mp4&quality=480` | Cuerpo binario `application/octet-stream` con un MP4 de hasta 80 MB. | MP4 convertido en Render. También admite MP3 como salida y `start` y `end` para el recorte. |
 
 `format` es opcional y se usa MP4 por defecto. `quality` es una de las calidades devueltas por `/api/inspect`. El valor `null` o la omisión aplica una calidad automática. El navegador puede leer `Content-Disposition` y `X-Video-Length` desde los orígenes admitidos.
+
+La carga admite `X-Recorte-Filename` con el nombre original codificado para URL. Render convierte el MP4 y elimina sus temporales tras la solicitud. Esta opción permite usar la conversión cuando YouTube exige una verificación para el enlace.
 
 Los errores devuelven `error` y `message`. Un origen web ajeno a la configuración recibe 403. Un enlace o intervalo inválido da 400, un video o formato inaccesible da 422, una instancia ocupada da 503 y un procesamiento agotado da 504.

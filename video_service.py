@@ -14,7 +14,9 @@ import imageio_ffmpeg
 MAX_FULL_SECONDS = 600
 MAX_CLIP_SECONDS = 180
 MAX_SOURCE_BYTES = 160 * 1024 * 1024
+MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 MAX_OUTPUT_BYTES = 110 * 1024 * 1024
+MP4_PROBE_BYTES = 1024 * 1024
 INPUT_FORMATS = "mov,matroska,mpegts,aac,mp3,ogg"
 MEDIA_TYPES = {"mp4": "video/mp4", "mp3": "audio/mpeg"}
 MAX_VIDEO_EDGE = 1920
@@ -231,7 +233,51 @@ def valid_media_header(header, output_format):
     )
 
 
-def transcode(directory, info):
+def mp4_movie_duration(data):
+    # A tail read can start inside mdat. Locate moov and bound the movie header fields.
+    cursor = 4
+    while (tag := data.find(b"moov", cursor)) >= 0:
+        cursor = tag + 4
+        length = int.from_bytes(data[tag - 4:tag], "big")
+        if length == 1 and cursor + 8 <= len(data):
+            length = int.from_bytes(data[cursor:cursor + 8], "big")
+            cursor += 8
+        limit = min(len(data), tag - 4 + length)
+        child = cursor
+        while child + 8 <= limit:
+            size = int.from_bytes(data[child:child + 4], "big")
+            if size < 8:
+                break
+            body = child + 8
+            if data[child + 4:body] == b"mvhd" and body + 32 <= limit and size >= 40:
+                version = data[body]
+                if version not in (0, 1):
+                    break
+                rate_at = body + (12 if version == 0 else 20)
+                scale = int.from_bytes(data[rate_at:rate_at + 4], "big")
+                ticks_at = rate_at + 4
+                ticks = int.from_bytes(data[ticks_at:ticks_at + (4 if version == 0 else 8)], "big")
+                if scale and 0 < ticks / scale <= 1_000_000:
+                    return round(ticks / scale, 3)
+            child += size
+    return None
+
+
+def uploaded_mp4_duration(path):
+    with path.open("rb") as source:
+        head = source.read(MP4_PROBE_BYTES)
+        if not valid_media_header(head, "mp4"):
+            raise VideoError("invalid_upload", "Selecciona un archivo MP4 válido.", 422)
+        duration = mp4_movie_duration(head)
+        if not duration and source.seek(0, 2) > len(head):
+            source.seek(-MP4_PROBE_BYTES, 2)
+            duration = mp4_movie_duration(source.read(MP4_PROBE_BYTES))
+    if not duration:
+        raise VideoError("no_duration", "No se pudo leer la duración del MP4 seleccionado.", 422)
+    return duration
+
+
+def transcode(directory, info, *, uploaded_mp4=False):
     output_format = info.get("format", "mp4")
     quality = info.get("quality")
     output = directory / f"export.{output_format}"
@@ -253,10 +299,12 @@ def transcode(directory, info):
         imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
         "-nostdin", "-xerror", "-max_alloc", "134217728", "-filter_threads", "1",
     ]
+    input_formats = "mov" if uploaded_mp4 else INPUT_FORMATS
+    input_options = ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"] if uploaded_mp4 else []
     for source in source_inputs:
         command.extend([
             "-ss", f"{clip_start:.3f}",
-            "-protocol_whitelist", "file", "-format_whitelist", INPUT_FORMATS,
+            "-protocol_whitelist", "file", "-format_whitelist", input_formats, *input_options,
             "-threads", "2", "-i", str(directory / source),
         ])
     command.extend([

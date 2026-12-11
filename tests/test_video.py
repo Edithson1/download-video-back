@@ -7,13 +7,13 @@ from urllib.parse import unquote
 import imageio_ffmpeg
 from yt_dlp.networking.exceptions import RequestError
 
+from app import prepare_uploaded_video
 from media_worker import (
-    SafeRedirect, available_qualities, available_sources, mp4_movie_duration,
-    select_sources, upstream_video_error, validate_media_url,
+    SafeRedirect, available_qualities, available_sources, select_sources, upstream_video_error, validate_media_url,
 )
 from video_service import (
-    MAX_SOURCE_BYTES, VideoError, download_disposition, media_times, parse_share_link,
-    requested_export, requested_interval, transcode, valid_media_header,
+    MAX_SOURCE_BYTES, VideoError, download_disposition, media_times, mp4_movie_duration, parse_share_link,
+    requested_export, requested_interval, transcode, uploaded_mp4_duration, valid_media_header,
 )
 
 
@@ -75,6 +75,31 @@ class LinkTests(unittest.TestCase):
 
 
 class MediaTests(unittest.TestCase):
+    def test_uploaded_mp4_is_converted_to_a_named_fragment(self):
+        with TemporaryDirectory(prefix="recorte-test-") as directory:
+            source = Path(directory) / "video.source"
+            subprocess.run([
+                imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
+                "-c:v", "libx264", "-f", "mp4", str(source),
+            ], check=True, timeout=15)
+            self.assertAlmostEqual(uploaded_mp4_duration(source), 3, delta=0.04)
+            result, size, disposition = prepare_uploaded_video(source, "Original de prueba", (1, 2), "mp4", 144)
+            payload = result.read_bytes()
+            self.assertEqual(len(payload), size)
+            self.assertAlmostEqual(mp4_movie_duration(payload), 1, delta=0.04)
+            self.assertIn('filename="Original de prueba.mp4"', disposition)
+
+    def test_uploaded_file_requires_an_mp4_header_and_duration(self):
+        with TemporaryDirectory(prefix="recorte-test-") as directory:
+            source = Path(directory) / "video.source"
+            for data, code in ((b"not media", "invalid_upload"), (b"\x00\x00\x00\x18ftypisom", "no_duration")):
+                with self.subTest(code=code):
+                    source.write_bytes(data)
+                    with self.assertRaises(VideoError) as failure:
+                        uploaded_mp4_duration(source)
+                    self.assertEqual(failure.exception.code, code)
+
     def test_distinguishes_youtube_server_verification_from_video_privacy(self):
         cases = (
             ("Sign in to confirm you’re not a bot.", "youtube_verification_required"),
