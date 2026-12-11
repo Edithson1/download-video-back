@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: download-video-back
+    runtime: python
+    branch: main
+    plan: free
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: FRONTEND_ORIGINS
+        sync: false
